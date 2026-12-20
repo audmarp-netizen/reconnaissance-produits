@@ -1,37 +1,43 @@
 
 export default async function handler(req, res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Origin", "https://audmarp-netizen.github.io");
   res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
 
-  if (req.method === "OPTIONS") return res.status(200).end();
+  if (req.method === "OPTIONS") {
+    return res.status(204).end();
+  }
+
   if (req.method !== "POST") {
     return res.status(405).json({ error: "Méthode non autorisée" });
   }
 
   try {
-    const { image, catalogue = [] } = req.body || {};
+    const body = typeof req.body === "string"
+      ? JSON.parse(req.body)
+      : req.body || {};
+
+    const { image, catalogue = [] } = body;
 
     if (!process.env.OPENAI_API_KEY) {
-      return res.status(500).json({ error: "Clé IA non configurée" });
+      return res.status(500).json({ error: "Clé IA absente" });
     }
 
-    if (!image || !/^data:image\/(jpeg|png|webp);base64,/i.test(image)) {
+    if (!image || !image.startsWith("data:image/")) {
       return res.status(400).json({ error: "Photo invalide" });
     }
 
     const prompt = `Identifie le produit sur cette photo.
-Compare-le à ce catalogue :
+Catalogue :
 ${JSON.stringify(catalogue.slice(0, 300))}
 
 Réponds uniquement en JSON :
-{"nom":"","marque":"","format":"","code":"","confiance":0}
-Ne devine jamais le code. Si tu n'es pas sûr, laisse-le vide.`;
+{"nom":"","marque":"","format":"","code":"","confiance":0}`;
 
     const response = await fetch("https://api.openai.com/v1/responses", {
       method: "POST",
       headers: {
-        "Authorization": `Bearer ${process.env.OPENAI_API_KEY}`,
+        Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
@@ -49,7 +55,10 @@ Ne devine jamais le code. Si tu n'es pas sûr, laisse-le vide.`;
     const data = await response.json();
 
     if (!response.ok) {
-      return res.status(502).json({ error: "Erreur du service IA" });
+      return res.status(502).json({
+        error: "Erreur OpenAI",
+        details: data.error?.message || "Service IA indisponible"
+      });
     }
 
     const result = data.output
@@ -59,6 +68,9 @@ Ne devine jamais le code. Si tu n'es pas sûr, laisse-le vide.`;
     return res.status(200).json({ success: true, result });
 
   } catch (error) {
-    return res.status(500).json({ error: "Erreur serveur" });
+    return res.status(500).json({
+      error: "Erreur serveur",
+      details: error.message
+    });
   }
 }

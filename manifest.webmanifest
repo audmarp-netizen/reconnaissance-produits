@@ -1,0 +1,12 @@
+{
+  "id": "./",
+  "name": "Caisse V15 - hors connexion",
+  "short_name": "Ma Caisse",
+  "lang": "fr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#26282c",
+  "theme_color": "#26282c",
+  "icons": [{"src":"./icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}]
+}

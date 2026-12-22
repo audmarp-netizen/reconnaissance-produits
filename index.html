@@ -1,11 +1,8 @@
 <!DOCTYPE html>
 <html lang="fr"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Caisse V15 - hors connexion</title>
+<title>Caisse v14</title>
 <link rel="manifest" href="./manifest.webmanifest">
 <meta name="theme-color" content="#26282c">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="icon" href="./icon.svg" type="image/svg+xml">
 <style>
 :root{
   --bg:#32353a;--bg2:#26282c;--surf:#3d4046;--surf2:#494d54;--ink:#f3f4f6;--mut:#b4b9c2;--line:#1e2024;
@@ -341,15 +338,7 @@ function receipt(s){const c=S.set;return`<!DOCTYPE html><html><head><meta charse
 ${s.items.map(i=>`<div>${esc(i.name)}</div><div class="l"><span>${qtyTxt(i)} × ${money(i.price)}${i.bal?'/kg':''}</span><span>${money(i.price*i.qty)}</span></div>`).join('')}
 <div class="hr"></div>${s.disc>0?`<div class="l"><span>Remise</span><span>-${money(s.disc)}</span></div>`:''}${s.due!==s.total?`<div class="l"><span>Total</span><span>${money(s.total)}</span></div>`:''}
 <div class="l t"><span>À PAYER</span><span>${money(s.due)}</span></div><div class="hr"></div>${s.pays.map(p=>`<div class="l"><span>${esc(p.m)}</span><span>${money(p.amount)}</span></div>`).join('')}
-${s.change>0?`<div class="l b"><span>Rendu</span><span>${money(s.change)}</span></div>`:''}<div class="hr"></div><div class="c">${esc(c.footer)}</div><script>
-// Mise en cache de l'application pour permettre sa réouverture hors connexion.
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(err => console.warn('Cache hors ligne non activé:', err));
-  });
-}
-</script>
-</body></html>`}
+${s.change>0?`<div class="l b"><span>Rendu</span><span>${money(s.change)}</span></div>`:''}<div class="hr"></div><div class="c">${esc(c.footer)}</div></body></html>`}
 function printHTML(h){const f=$('#pf');let done=false;const go=()=>{if(done)return;done=true;try{f.contentWindow.focus();f.contentWindow.print()}catch(e){const w=window.open('','_blank');if(w){w.document.open();w.document.write(h);w.document.close();setTimeout(()=>{w.focus();w.print()},250)}else toast('Autorise les pop-ups pour imprimer','err')}};f.onload=()=>setTimeout(go,50);const d=f.contentWindow.document;d.open();d.write(h);d.close();setTimeout(go,300)}
 function showReceipt(s){openModal(head('Ticket '+esc(s.number))+`<div class="mb" style="background:#f8fafc;padding:12px"><iframe id="rp2" style="width:100%;height:420px;border:1px solid #e2e8f0;border-radius:10px;background:#fff"></iframe></div><div class="mf"><button class="gh" data-close>Fermer</button><button class="pri" id="prt">🖨 Imprimer</button></div>`);
 const h=receipt(s),d=$('#rp2').contentWindow.document;d.open();d.write(h);d.close();ACT.prt=()=>printHTML(h)}
@@ -1583,5 +1572,14 @@ function reply(question){
  function parse(text,sep){const rows=[];let row=[],cell='',q=false;for(let i=0;i<text.length;i++){const c=text[i];if(c==='"'){if(q&&text[i+1]==='"'){cell+='"';i++;}else q=!q;}else if(c===sep&&!q){row.push(cell);cell='';}else if((c==='\n'||c==='\r')&&!q){if(c==='\r'&&text[i+1]==='\n')i++;row.push(cell);if(row.some(x=>x.trim()))rows.push(row);row=[];cell='';}else cell+=c;}row.push(cell);if(row.some(x=>x.trim()))rows.push(row);return rows;}
  file.addEventListener('change',()=>{const f=file.files&&file.files[0];if(!f)return;const reader=new FileReader();reader.onload=()=>{try{const raw=String(reader.result||'').replace(/^\uFEFF/,'');const first=raw.split(/\r?\n/,1)[0],sep=(first.match(/;/g)||[]).length>=(first.match(/,/g)||[]).length?';':',';const rows=parse(raw,sep);if(rows.length<2)throw Error('CSV vide');const norm=x=>String(x||'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'');const h=rows[0].map(norm),idx=(...a)=>h.findIndex(x=>a.includes(x));const ni=idx('nom','name','produit'),bi=idx('code_barres','barcode','code'),ci=idx('categorie','category'),pi=idx('prix_da','prix','price'),si=idx('stock'),ui=idx('lien_recherche_photo','photo_url','image_url','photo');if(ni<0||ui<0)throw Error('Colonnes nom et lien_recherche_photo introuvables');if(typeof S==='undefined'||!Array.isArray(S.products))throw Error('Catalogue caisse indisponible');let added=0,updated=0,photos=0;const num=x=>{const n=parseFloat(String(x||'').replace(',','.'));return Number.isFinite(n)?n:0;};for(const r of rows.slice(1)){const name=(r[ni]||'').trim(),barcode=bi>=0?(r[bi]||'').trim():'';if(!name)continue;const photo=(r[ui]||'').trim();let p=S.products.find(x=>(barcode&&x.barcode===barcode)||(x.name||'').trim().toLowerCase()===name.toLowerCase());if(p){if(photo){p.photoSearchUrl=photo;photos++;}updated++;}else{S.products.push({id:typeof uid==='function'?uid():'p_'+Date.now()+'_'+Math.random().toString(36).slice(2,7),name,barcode,category:ci>=0?(r[ci]||'À classer'):'À classer',price:pi>=0?num(r[pi]):0,stock:si>=0?num(r[si]):0,min:5,p2:0,p3:0,cost:0,fav:false,photoSearchUrl:photo});added++;if(photo)photos++;}}if(typeof save==='function')save();if(typeof renderAll==='function')renderAll();alert('Import terminé : '+added+' nouveau(x), '+updated+' actualisé(s), '+photos+' lien(s) photo.');}catch(e){alert('Import impossible : '+e.message);}file.value='';};reader.onerror=()=>{alert('Impossible de lire le CSV');file.value='';};reader.readAsText(f,'utf-8');});
 })();
+</script>
+<script id="pwa-register">
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', function () {
+    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(function (err) {
+      console.warn('Mode hors connexion non activé :', err);
+    });
+  });
+}
 </script>
 </body></html>

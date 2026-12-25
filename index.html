@@ -1,8 +1,6 @@
 <!DOCTYPE html>
 <html lang="fr"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Caisse v14</title>
-<link rel="manifest" href="./manifest.webmanifest">
-<meta name="theme-color" content="#26282c">
 <style>
 :root{
   --bg:#32353a;--bg2:#26282c;--surf:#3d4046;--surf2:#494d54;--ink:#f3f4f6;--mut:#b4b9c2;--line:#1e2024;
@@ -189,7 +187,9 @@ td{padding:8px 12px;border-bottom:1px solid #32353a}
   .cart{border-left:0;border-top:2px solid #17191c}
   .row.big span:last-child{font-size:36px}
 }
-</style></head><body>
+</style><link rel="manifest" href="./manifest.webmanifest">
+<meta name="theme-color" content="#26282c">
+</head><body>
 <header class="top"><b id="sn">🛒</b><span class="top-meta">Poste=1 MONOPOSTE</span>
 <div class="r"><span id="perim" style="cursor:pointer"></span><span>Dernière vente : <b id="last">—</b></span><span class="etpos-badge">SUPÉRETTE V8</span></div></header>
 <div class="shell"><main>
@@ -1573,13 +1573,158 @@ function reply(question){
  file.addEventListener('change',()=>{const f=file.files&&file.files[0];if(!f)return;const reader=new FileReader();reader.onload=()=>{try{const raw=String(reader.result||'').replace(/^\uFEFF/,'');const first=raw.split(/\r?\n/,1)[0],sep=(first.match(/;/g)||[]).length>=(first.match(/,/g)||[]).length?';':',';const rows=parse(raw,sep);if(rows.length<2)throw Error('CSV vide');const norm=x=>String(x||'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'');const h=rows[0].map(norm),idx=(...a)=>h.findIndex(x=>a.includes(x));const ni=idx('nom','name','produit'),bi=idx('code_barres','barcode','code'),ci=idx('categorie','category'),pi=idx('prix_da','prix','price'),si=idx('stock'),ui=idx('lien_recherche_photo','photo_url','image_url','photo');if(ni<0||ui<0)throw Error('Colonnes nom et lien_recherche_photo introuvables');if(typeof S==='undefined'||!Array.isArray(S.products))throw Error('Catalogue caisse indisponible');let added=0,updated=0,photos=0;const num=x=>{const n=parseFloat(String(x||'').replace(',','.'));return Number.isFinite(n)?n:0;};for(const r of rows.slice(1)){const name=(r[ni]||'').trim(),barcode=bi>=0?(r[bi]||'').trim():'';if(!name)continue;const photo=(r[ui]||'').trim();let p=S.products.find(x=>(barcode&&x.barcode===barcode)||(x.name||'').trim().toLowerCase()===name.toLowerCase());if(p){if(photo){p.photoSearchUrl=photo;photos++;}updated++;}else{S.products.push({id:typeof uid==='function'?uid():'p_'+Date.now()+'_'+Math.random().toString(36).slice(2,7),name,barcode,category:ci>=0?(r[ci]||'À classer'):'À classer',price:pi>=0?num(r[pi]):0,stock:si>=0?num(r[si]):0,min:5,p2:0,p3:0,cost:0,fav:false,photoSearchUrl:photo});added++;if(photo)photos++;}}if(typeof save==='function')save();if(typeof renderAll==='function')renderAll();alert('Import terminé : '+added+' nouveau(x), '+updated+' actualisé(s), '+photos+' lien(s) photo.');}catch(e){alert('Import impossible : '+e.message);}file.value='';};reader.onerror=()=>{alert('Impossible de lire le CSV');file.value='';};reader.readAsText(f,'utf-8');});
 })();
 </script>
-<script id="pwa-register">
-if ('serviceWorker' in navigator) {
-  window.addEventListener('load', function () {
-    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(function (err) {
-      console.warn('Mode hors connexion non activé :', err);
+<script>
+/* Total des achats + gestion des quantités en stock */
+(function(){
+  var v=document.getElementById('v-stock');
+  v.querySelector('.vh').insertAdjacentHTML('afterend',
+   '<div class="pn"><h3>Total des achats</h3><div style="padding:14px"><div class="fr2"><div class="f"><label>Du</label><input type="date" id="acF"></div><div class="f"><label>Au</label><input type="date" id="acT"></div></div><div id="acR"></div></div></div>');
+  var somme=function(l){return r2(l.reduce(function(a,x){return a+(+x.q||0)*(+x.c||0)},0))};
+  function achats(){
+    var f=$('#acF').value,t=$('#acT').value,j=todayL(),R=S.recv;
+    var per=R.filter(function(x){return(!f||x.date>=f)&&(!t||x.date<=t)});
+    $('#acR').innerHTML='<p>Aujourd’hui : <b>'+money(somme(R.filter(function(x){return x.date===j})))+'</b><br>Ce mois : <b>'+money(somme(R.filter(function(x){return x.date.slice(0,7)===j.slice(0,7)})))+'</b><br>'+(f||t?'Période choisie':'Tous les achats')+' : <b style="font-size:20px">'+money(somme(per))+'</b> ('+per.length+' réception(s))</p>';
+  }
+  $('#acF').onchange=$('#acT').onchange=achats;
+  var ancien=renderStock;
+  renderStock=function(){ancien();achats()};
+  renderStock();
+})();
+</script>
+<script>
+/* Bon d'achat : saisie, scan photo, calculs automatiques */
+(function(){
+  var v=document.getElementById('v-stock'),L=[],sel=-1,edit=null;var cle=function(x){return x.bid||[x.date,x.sup||'',x.bon||x.id].join('|')};
+  var champ=function(id,t,type,x){return '<div class="f"><label>'+t+'</label><input id="'+id+'" type="'+(type||'text')+'" '+(x||'')+'></div>'};
+  var num='step="any" min="0"';
+  v.querySelector('h2').textContent='Achats';
+  $('#rAdd').closest('.pn').style.display='none';
+  v.querySelector('.vh').insertAdjacentHTML('afterend',
+  '<div class="pn"><h3>Bon d’achat</h3><div style="padding:14px">'+
+  '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"><button class="gh" id="bnN">Nouveau bon</button><button class="pri" id="bnS">📷 Scanner bon d’achat</button><input type="file" id="bnP" accept="image/*" hidden></div><div id="bnM"></div>'+
+  '<div class="fr">'+champ('bnF','N° facture')+champ('bnD','Date','date')+champ('bnFo','Fournisseur','text','list="dlSup"')+'</div>'+
+  '<div class="fr">'+champ('bnR','Référence / code-barres')+champ('bnDe','Désignation','text','autocomplete="off"').replace(/<\/div>$/,'<div id="bnSg"></div></div>')+champ('bnQ','Quantité','number',num)+'</div><datalist id="bnLP"></datalist>'+
+  '<div class="fr">'+champ('bnA','Prix d’achat','number',num)+champ('bnMt','Montant','number','readonly')+champ('bnPV','Prix de vente','number',num)+'</div>'+
+  '<button class="pri" id="bnAj">Ajouter</button> <button class="gh" id="bnMo">Modifier</button> <button class="gh" id="bnSu">Supprimer</button>'+
+  '<div id="bnT" style="overflow-x:auto;margin:10px 0"></div>'+
+  '<div class="fr">'+champ('bnRe','Remise (%)','number',num)+champ('bnV','Montant versé','number',num)+'</div><div id="bnTo" style="margin-bottom:10px"></div>'+
+  '<button class="pri" id="bnOk" style="width:100%">Valider le bon</button></div></div>');
+  var val=function(i){return $('#'+i).value.trim()},n=function(i){return parseFloat(val(i))||0};
+  var trouve=function(r,d){return S.products.find(function(p){return r&&(p.barcode===r||(p.codes||[]).indexOf(r)>=0)})||S.products.find(function(p){return d&&p.name.toLowerCase()===d.toLowerCase()})};
+  function totaux(){
+    var tot=r2(L.reduce(function(a,x){return a+x.q*x.a},0)),net=r2(tot*(1-Math.min(100,n('bnRe'))/100));
+    var f=val('bnFo').toLowerCase(),anc=r2(S.recv.filter(function(x){return cle(x)!==edit&&(x.sup||'').toLowerCase()===f}).reduce(function(a,x){return a+(+x.dette||0)},0));
+    return{tot:tot,net:net,anc:anc,nv:r2(anc+net-n('bnV'))};
+  }
+  function maj(){
+    var t=totaux();
+    $('#bnT').innerHTML='<table><thead><tr><th>Réf.</th><th>Désignation</th><th class="rt">Qté</th><th class="rt">Prix achat</th><th class="rt">Montant</th><th class="rt">Prix vente</th></tr></thead><tbody>'+
+      L.map(function(x,i){return '<tr data-i="'+i+'" style="cursor:pointer'+(i===sel?';background:#fed7aa;color:#111':'')+'"><td>'+esc(x.r)+'</td><td>'+esc(x.d)+'</td><td class="rt">'+x.q+'</td><td class="rt">'+money(x.a)+'</td><td class="rt">'+money(r2(x.q*x.a))+'</td><td class="rt">'+(x.pv?money(x.pv):'—')+'</td></tr>'}).join('')+'</tbody></table>';
+    $('#bnTo').innerHTML='Total : <b>'+money(t.tot)+'</b><br>Montant après remise : <b style="font-size:20px">'+money(t.net)+'</b><br>Ancien solde : '+money(t.anc)+'<br>Nouveau solde : <b>'+money(t.nv)+'</b>';
+  }
+  function vider(){var z=$('#bnSg');if(z)z.innerHTML='';['bnR','bnDe','bnQ','bnA','bnMt','bnPV'].forEach(function(i){$('#'+i).value=''})}
+  function nouveau(){edit=null;L=[];sel=-1;vider();['bnF','bnFo','bnRe','bnV'].forEach(function(i){$('#'+i).value=''});$('#bnD').value=todayL();$('#bnM').textContent='';maj()}
+  function remplir(){var p=trouve(val('bnR'),val('bnDe'));if(!p)return;if(!val('bnDe'))$('#bnDe').value=p.name;if(!val('bnR'))$('#bnR').value=p.barcode||'';if(!val('bnA'))$('#bnA').value=p.cost||'';if(!val('bnPV'))$('#bnPV').value=p.price||''}
+  $('#bnR').onchange=$('#bnDe').onchange=remplir;
+  $('#bnQ').oninput=$('#bnA').oninput=function(){$('#bnMt').value=r2(n('bnQ')*n('bnA'))};
+  $('#bnRe').oninput=$('#bnV').oninput=$('#bnFo').oninput=maj;
+  $('#bnAj').onclick=function(){
+    var x={exp:sel>=0?L[sel].exp:'',r:val('bnR'),d:val('bnDe'),q:n('bnQ'),a:n('bnA'),pv:n('bnPV')};
+    if(!x.d||!(x.q>0))return toast('Désignation et quantité obligatoires','err');
+    if(sel>=0)L[sel]=x;else L.push(x);sel=-1;vider();maj();$('#bnR').focus();
+  };
+  $('#bnT').onclick=function(e){var t=e.target.closest('[data-i]');if(t){sel=+t.dataset.i;maj()}};
+  $('#bnMo').onclick=function(){var x=L[sel];if(!x)return toast('Touchez d’abord une ligne','err');$('#bnR').value=x.r;$('#bnDe').value=x.d;$('#bnQ').value=x.q;$('#bnA').value=x.a;$('#bnPV').value=x.pv||'';$('#bnMt').value=r2(x.q*x.a)};
+  $('#bnSu').onclick=function(){if(sel<0)return toast('Touchez d’abord une ligne','err');L.splice(sel,1);sel=-1;vider();maj()};
+  $('#bnN').onclick=function(){if(!L.length||confirm('Effacer le bon en cours ?'))nouveau()};
+  function lire(texte){
+    var out=[];texte.split(/\n/).forEach(function(l){
+      if(/total|facture|date|t[ée]l|solde|vers[ée]|remise/i.test(l))return;
+      var m=l.trim().match(/^(.*?[A-Za-zÀ-ÿ].*?)((?:\s+\d+(?:[.,]\d{1,2})?){2,3})\s*(?:DA)?$/i);if(!m)return;
+      var c=m[2].trim().split(/\s+/).map(function(z){return parseFloat(z.replace(',','.'))}),q=c[0],a=c[1];
+      var d=m[1].replace(/^[|\-•*\s]+/,''),ref='',k=d.match(/^(\d{3,14})\s+(.+)/);if(k){ref=k[1];d=k[2]}
+      var p=trouve(ref,d);
+      out.push({r:ref||(p&&p.barcode)||'',d:p?p.name:d,q:q,a:a,pv:p?+p.price||0:0,doute:c.length<3||Math.abs(q*a-c[2])>1});
+    });return out;
+  }
+  $('#bnS').onclick=function(){$('#bnP').click()};
+  $('#bnP').onchange=async function(){
+    var f=this.files[0];this.value='';if(!f)return;var M=$('#bnM');M.textContent='Lecture de la photo…';
+    try{
+      if(!window.Tesseract)await new Promise(function(ok,ko){var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';s.onload=ok;s.onerror=function(){ko(new Error('connexion Internet nécessaire'))};document.head.appendChild(s)});
+      var res=await window.Tesseract.recognize(f,'fra+eng'),l=lire(res.data.text||'');
+      L=L.concat(l);maj();
+      var d=l.filter(function(x){return x.doute}).map(function(x){return x.d});
+      M.textContent=l.length?l.length+' ligne(s) lue(s). Comparez avec le bon avant de valider.'+(d.length?' À contrôler : '+d.join(', '):''):'Aucune ligne reconnue. Reprenez la photo bien à plat et nette, ou saisissez à la main.';
+    }catch(e){M.textContent=/Worker/.test(e.message)?'Le scan est bloqué dans cet aperçu. Téléchargez le fichier et ouvrez-le dans Chrome.':'Lecture impossible : '+e.message}
+  };
+  $('#bnOk').onclick=function(){
+    if(!L.length)return toast('Bon vide','err');
+    var t=totaux(),k=t.tot?t.net/t.tot:1,dette=t.net-n('bnV'),sup=val('bnFo');
+    if(dette&&!sup)return toast('Indiquez le fournisseur (reste à payer)','err');
+    if(!confirm('Valider ce bon de '+money(t.net)+' ?'))return;
+    if(edit)retirer(edit);
+    var bid=uid();
+    L.forEach(function(x){
+      var p=trouve(x.r,x.d);
+      if(!p){p={id:uid(),fav:false,name:x.d,barcode:x.r,category:'À classer',price:0,p2:0,p3:0,cost:0,stock:0,min:5,brand:'',alert:0,bal:false,codes:[],packs:[]};S.products.push(p)}
+      p.stock=r2((+p.stock||0)+x.q);var c=r2(x.a*k);if(c>0)p.cost=c;if(x.pv>0)p.price=x.pv;if(x.exp){p.lots=p.lots||[];p.lots.push({d:x.exp,q:x.q})}
+      S.recv.unshift({id:uid(),date:val('bnD')||todayL(),pid:p.id,n:p.name,q:x.q,c:c,sup:sup,bon:val('bnF'),bid:bid,exp:x.exp||'',dette:t.tot?r2(dette*x.q*x.a/t.tot):0});
     });
+    save();nouveau();renderAll();toast('Bon d’achat enregistré');
+  };
+  var ancien=renderStock;
+  renderStock=function(){ancien();$('#bnLP').innerHTML=S.products.map(function(p){return '<option value="'+esc(p.name)+'">'}).join('')};
+  nouveau();renderStock();
+  function retirer(k){
+    S.recv.filter(function(x){return cle(x)===k}).forEach(function(x){
+      var p=S.products.find(function(y){return y.id===x.pid});if(!p)return;
+      p.stock=r2((+p.stock||0)-x.q);
+      var l=x.exp&&(p.lots||[]).find(function(z){return z.d===x.exp});
+      if(l){l.q=r2(l.q-x.q);p.lots=p.lots.filter(function(z){return z.q>0})}
+    });
+    S.recv=S.recv.filter(function(x){return cle(x)!==k});
+  }
+  var rl=$('#rl');rl.closest('.pn').querySelector('h3').textContent='Mes achats';
+  function historique(){
+    var g=new Map();S.recv.forEach(function(x){var k=cle(x);if(!g.has(k))g.set(k,[]);g.get(k).push(x)});
+    rl.innerHTML=[...g].slice(0,100).map(function(e){
+      var l=e[1],x=l[0],t=r2(l.reduce(function(a,y){return a+y.q*y.c},0));
+      return '<div style="padding:10px;border-bottom:1px solid #8884"><b>'+x.date.split('-').reverse().join('/')+' · '+esc(x.sup||'Sans fournisseur')+(x.bon?' · N° '+esc(x.bon):'')+'</b><br>'+l.map(function(y){return esc(y.n)+' × '+y.q}).join(', ')+'<br><b>'+money(t)+'</b><div style="margin-top:6px"><button class="gh sm" data-bm="'+esc(e[0])+'">Modifier</button> <button class="gh sm" data-bs="'+esc(e[0])+'" style="color:#dc2626">Supprimer</button></div></div>';
+    }).join('')||'<p style="padding:10px">Aucun achat.</p>';
+  }
+  rl.addEventListener('click',function(e){
+    var b=e.target.closest('[data-bm],[data-bs]');if(!b)return;
+    var k=b.dataset.bm||b.dataset.bs,l=S.recv.filter(function(x){return cle(x)===k});if(!l.length)return;
+    if(b.dataset.bs){
+      if(!confirm('Supprimer cet achat ? Le stock sera diminué.'))return;
+      retirer(k);if(edit===k)nouveau();save();renderAll();maj();return toast('Achat supprimé');
+    }
+    if(L.length&&!confirm('Remplacer le bon en cours ?'))return;
+    nouveau();edit=k;
+    L=l.map(function(x){var p=S.products.find(function(y){return y.id===x.pid});return{r:p&&p.barcode||'',d:p?p.name:x.n,q:x.q,a:x.c,pv:0,exp:x.exp||''}});
+    var t=l.reduce(function(a,x){return a+x.q*x.c},0),d=l.reduce(function(a,x){return a+(+x.dette||0)},0);
+    $('#bnD').value=l[0].date;$('#bnF').value=l[0].bon||'';$('#bnFo').value=l[0].sup||'';
+    $('#bnV').value=l.some(function(x){return x.dette!==undefined})?r2(t-d):r2(t);
+    $('#bnM').textContent='Modification d’un achat : changez les lignes, puis « Valider le bon ». « Nouveau bon » annule.';
+    maj();$('#bnM').scrollIntoView();
   });
-}
+  var av=renderStock;renderStock=function(){av();historique()};historique();
+  var sg=$('#bnSg');
+
+  $('#bnDe').oninput=function(){
+    var w=this.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    var l=w.length?S.products.filter(function(p){var h=p.name.toLowerCase();return w.every(function(m){return h.indexOf(m)>=0})}).slice(0,6):[];
+    sg.innerHTML=l.map(function(p){return '<button type="button" class="gh sm" data-id="'+esc(p.id)+'" style="display:block;width:100%;text-align:left;margin-top:4px">'+esc(p.name)+'</button>'}).join('');
+  };
+  sg.onclick=function(e){
+    var b=e.target.closest('[data-id]');if(!b)return;
+    var p=S.products.find(function(x){return String(x.id)===b.dataset.id});
+    $('#bnDe').value=p.name;$('#bnR').value=p.barcode||'';$('#bnA').value=p.cost||'';$('#bnPV').value=p.price||'';sg.innerHTML='';$('#bnQ').focus();
+  };
+})();
+</script>
+<script id="pwa-register">
+if('serviceWorker' in navigator)window.addEventListener('load',function(){navigator.serviceWorker.register('./sw.js',{scope:'./'}).catch(function(e){console.warn('Mode hors connexion non activé :',e)})});
 </script>
 </body></html>
